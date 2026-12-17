@@ -19,7 +19,7 @@ It is extended feature by feature. Not yet covered, and not implemented:
 - spawning a catalog agent with capabilities added, or a bare agent with capabilities listed (chunk 6)
 - browsing the agent catalog and filtering it by capability
 - agent definitions stored on the server and reused later; clients that keep their own definitions do so themselves
-- species, which will give agents their own kinds (M3); every agent has the built-in `agent` kind
+- species, which will give agents their own kinds (M6); every agent has the built-in `agent` kind
 
 ## Terminology and preconditions
 
@@ -80,5 +80,5 @@ Tests are in `rust/agora-env/tests/agent_definitions.rs`. Each test name starts 
 
 - The capability declaration format of chunk 6, and how this file format and the bundled definitions move to it.
 - How a stored or catalog agent is combined with added capabilities, and what happens when both set the same one.
-- Where server-stored agent definitions live, who owns them, and how they are named; expected with authentication (M6) or later.
+- Where server-stored agent definitions live, who owns them, and how they are named; expected with authentication or later.
 - Whether energy's starting level becomes a parameter.

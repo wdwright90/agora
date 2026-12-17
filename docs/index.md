@@ -2,6 +2,8 @@
 
 ## Design hierarchy
 
+The [principles](principles.md) state what Agora is for and the rules every design follows. They are accepted and outrank every other design document.
+
 1. [SADD](architecture/sadd.md): system structure, component responsibilities, dependencies, and cross-cutting constraints.
    [How the Rust components fit together](architecture/rust-components.md) gives a visual overview.
 2. [Component design descriptions](components/README.md): high-level design of individual logical components.
