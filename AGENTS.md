@@ -1,5 +1,6 @@
 # Repository guidance
 
+- Read [docs/principles.md](docs/principles.md) before design work. Check proposals against it, and report conflicts.
 - Use [docs/index.md](docs/index.md) to locate relevant documentation. Read only what the task needs.
 - Follow the design hierarchy: SADD → component design description (CDD) → detailed specification → implementation and tests. Accepted documents describe intended behavior; report discrepancies rather than silently changing requirements to match code.
 - Follow [the AI development workflow](docs/workflows/ai-development.md) for task records, context, outputs, and handoffs. Small changes do not require a full task folder.

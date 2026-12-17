@@ -145,7 +145,7 @@ Agreed with the maintainer on 2026-10-12, while scoping 4.3:
 - **A catalog of premade agents** instead of capability declarations for now. The bundled catalog's first entry is a simplified `forager` with only a metabolism, so 4.3 does not need the capability declaration feature (chunk 6). A spawn names a catalog entry in a required `agent` field; an unknown one returns `unknown_agent_definition`. The term is **agent definition**, matching layout and environment definitions.
 - **Easy to write by hand.** Agent files are TOML whose tables are capabilities. SPEC-008 has a capability reference table, checked against the loader by a test, and an unknown capability or field is an error naming the supported ones.
 - **Spawning a default agent with added capabilities** is wanted, but later, with chunk 6.
-- **Stored agents** live on the server; clients that keep their own definitions do so on their side. A **browsable catalog**, which a client or a person can filter by capability, is wanted eventually. Neither is scheduled yet; the [roadmap](../../docs/roadmap.md#agent-catalog-direction) places them.
+- **Stored agents** live on the server; clients that keep their own definitions do so on their side. A **browsable catalog**, which a client or a person can filter by capability, is wanted eventually. Neither is scheduled yet; the [roadmap](../../docs/roadmap.md#later-when-needed) places them.
 - **Energy is in the observation now**, as `energy` at full precision, for agents with a metabolism (protocol 0.8.0).
 - **Placeholder numbers:** decay 0.005 per step, move effort 0.005 per cell, rate 1, starting energy 1. A forager starves after about 200 idle steps or about 100 moving. The maintainer wants help tuning them if they get in the way of training.
 - **Push ordering:** `submitted`, then `agent_removed` for each removed agent, then the step's `observations`.
@@ -167,6 +167,31 @@ Agreed with the maintainer on 2026-10-15, while scoping 4.4:
 
 - Agents will eventually take several actions per step, such as moving and talking, with some actions exclusive. The candidate model is **action channels**: at most one action per channel per step, and actions in different channels combine. Exclusivity is hard to pin down with few actions, so it is a direction to design towards, not a requirement.
 - Eating may become an **explicit action**, so an agent can choose whether to eat. It stays automatic for now to make training easier, possibly kept later as an option.
+
+## Revision on 2026-12-17
+
+Agreed with the maintainer while reviewing the project's direction against its new [principles](../../docs/principles.md). Where this differs from the decisions above, this section applies. Milestone numbers above are the earlier ones.
+
+- **Reach a learning result sooner.** Capability definitions (chunk 6) and the Rust flattener (chunk 7) leave M2. The Python client converts observations to arrays by hand.
+- **Foraging stays the first task.** It exercises the whole loop, has a clear score, and gives agents a reason to act in later scenarios, such as food behind a door.
+- **Score food eaten within a fixed step limit,** with survival as a second score. Until scenarios report metrics (M3), the trainer counts food from observations: the agent moved onto a cell where it saw food it can eat.
+- **Compare with a random and a scripted agent.** The first shows whether anything was learned, and the second roughly what good play looks like.
+- **Train in two stages.** Stable-Baselines3 PPO comes first, to show that the environment, observations, and reward work. Our own small PyTorch PPO follows and must score about as well, which helps find mistakes in it. Later experiments use our own, because the maintainer wants to see and change how training works, and to train several agents together.
+- **Clients can set and see seeds,** so models can be scored on seeds they did not train on.
+- **The simulation may run on the maintainer's home server while training runs on the desktop,** which has the GPU. Small models may train faster with everything on the desktop, so both are measured.
+- **Rooms move to M3,** with generated layouts.
+
+### Evidence for the food settings
+
+A quick Python approximation of the proposed `forage-10x10` rules (not the real simulation), with 300 episodes per row and a limit of 2000 steps. The scripted agent walks to the nearest food within 5 cells and otherwise moves at random.
+
+| Berries kept | Random: median steps survived | Random: food per 100 steps | Scripted: reached the limit | Scripted: food per 100 steps |
+| --- | --- | --- | --- | --- |
+| 12 | 465 | 4.8 | 100% | 45.3 |
+| 6 | 183 | 2.4 | 100% | 31.2 |
+| 2 | 113 | 0.8 | 67% | 13.5 |
+
+There is plenty of room for learning to show. With 12 berries, survival stops telling good agents apart, so food eaten is the better score there. About 2 berries looks like a useful sparse setting. Check both in the real simulation when tuning (chunk 11).
 
 ## Settled with features
 

@@ -50,14 +50,14 @@ The second milestone makes the simulation worth training in. A Python trainer te
 
 - **Agents** have a metabolism: an energy level that falls each step and a little faster when moving, restored by eating, with starvation at zero. A diet says which food kinds the agent can eat and how efficiently; diets are named and shared by the agent definitions that use them. Eating is automatic when an agent's cell holds edible food after it acts.
 - **Agents perceive** their energy directly, and see a square window around them with walls blocking line of sight. What they see is described by appearance (hue, size, and shape), declared once per kind in a shared registry that also drives the viewer. The observation is a structured grid, and the client libraries turn it into model-ready arrays from the capability definitions.
-- **Environments** combine a layout with ecology rules, such as keeping a number of food items on the map. The milestone bundles an open field, a sparse field, and rooms.
-- **Training** uses a new run per episode. Clients can leave a run, and the creator can close it, so finished runs are released at once.
+- **Environments** combine a layout with ecology rules, such as keeping a number of food items on the map. The milestone bundles an open field and a sparse field.
+- **Training** uses a new run per episode. Clients can leave a run, and the creator can close it, so finished runs are released at once. Stable-Baselines3 PPO comes first, then a small PyTorch PPO of our own checked against it. Capability definitions are deferred, so the Python client converts observations to arrays by hand.
 
 The milestone is usable when:
 
-- A training run shows measurable learning over a random policy.
-- A saved policy can be run in each bundled environment and watched in the viewer.
-- At least three bundled environments of increasing difficulty exist.
+- Both trainers clearly beat a random agent on seeds they did not train on, in both environments.
+- A saved policy can be run in each environment and watched in the viewer.
+- The server runs headless on another machine in the home network, and training speed is measured.
 
 Several agents per run, facing and sight cones, recording, and editing are outside its acceptance scope; the roadmap places them in later milestones.
 
