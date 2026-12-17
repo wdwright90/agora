@@ -5,7 +5,9 @@ Owner: maintainer
 
 ## Goal
 
-Deliver the [second milestone](../../docs/architecture/sadd.md#second-milestone-train-and-watch): a Python trainer teaches a neural network to forage in a few simple environments, and a person can watch an untrained and a trained agent in the viewer and see the difference.
+Answer the [roadmap's](../../docs/roadmap.md#m2--first-learning-loop-active) M2 question: can a model learn to forage here, and how fast can we train it? A Python trainer teaches a neural network to forage, and a person can watch an untrained and a trained agent in the viewer and see the difference.
+
+The goal and plan were revised on 2026-12-17; [context.md](context.md#revision-on-2026-12-17) records why.
 
 ## Scope and exclusions
 
@@ -13,18 +15,19 @@ Delivered as small PRs against `develop`, in the order in [plan.md](plan.md). Sc
 
 Out of scope, and planned in later milestones ([roadmap](../../docs/roadmap.md)):
 
-- several agents in one run, species, and spawning after Start (M3)
-- facing, sight cones, rays, and exertion (M4)
-- the debug channel, and recording and playback (M5)
-- deadlines, fallback control, session recovery, and authentication (M6)
-- the director and editing API, live edits, and composing rule sets (M7)
-- camera sight (far future)
+- scenario files, reported metrics, loading environments without a rebuild, generated layouts, and rooms (M3)
+- several agents learning in one run, and switches and doors (M4)
+- recording and the debug channel (M5)
+- facing, sight cones, species, and fatigue (M6)
+- generated capability definitions, the Rust flattener, deadlines, session recovery, authentication, and live editing (later, when needed)
 
 ## Acceptance criteria
 
-- A training run shows measurable learning: for example, average survival time or food eaten per episode clearly improves over a random policy.
-- A saved policy can be run in each bundled environment and watched in the viewer.
-- At least three bundled environments of increasing difficulty: an open field, a sparse field, and rooms.
+- Both trainers clearly beat a random agent on seeds they did not train on, in an open field and one with sparse food. Scores are reported beside a scripted agent's.
+- Our own PPO scores about as well as Stable-Baselines3 on the same task.
+- A saved policy can be run in both environments and watched in the viewer, without watching slowing other runs.
+- The server runs headless on another machine in the home network, with the trainer and viewer connecting to it.
+- Training speed is measured on one machine and across the network, and a target for M3 is agreed.
 - Every PR's specs, tests, and documentation are updated together, and its checks pass.
 
 ## Dependencies and open questions
