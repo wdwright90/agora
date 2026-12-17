@@ -1,6 +1,6 @@
 # Handoff
 
-Checkpoint: 2026-10-15. Chunks 1 to 3 and 4.1 to 4.3 are merged (#17 to #22). Chunk 4.4, food, is implemented on branch `feature/food` and not yet committed or opened as a PR.
+Checkpoint: 2026-10-15. Chunks 1 to 3 and 4.1 to 4.3 are merged (#17 to #22). Chunk 4.4, food, is in review as [#24](https://github.com/wdwright90/agora/pull/24) from branch `feature/food`.
 
 ## Resume here
 
