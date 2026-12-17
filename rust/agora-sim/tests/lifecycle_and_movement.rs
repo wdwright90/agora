@@ -1,21 +1,47 @@
 //! Acceptance tests for SPEC-001 (simulation lifecycle and movement).
 //! Test names start with the requirement ID they verify.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use agora_env::{AgentDefinition, Environment, KindId, Layout, Metabolism, builtin};
+use agora_env::{
+    AgentDefinition, Diet, Ecology, Environment, ItemProperties, KindId, Layout, Metabolism,
+    builtin,
+};
 use agora_sim::{
-    AdvanceError, Advanced, AgentId, AgentLimitError, Direction, GridPos, MOVE_EFFORT, Move,
-    Observation, Placement, Removal, RemovalReason, RemoveError, SimConfig, Simulation, SpawnError,
-    StartError, StateId, Status, Submission, SubmitError, ViewState,
+    AdvanceError, Advanced, AgentId, AgentLimitError, Direction, GridPos, ItemView, MOVE_EFFORT,
+    Move, Observation, Placement, Removal, RemovalReason, RemoveError, SimConfig, Simulation,
+    SpawnError, StartError, StateId, Status, Submission, SubmitError, ViewState,
 };
 
 /// An agent with no capabilities.
-const BARE: AgentDefinition = AgentDefinition { metabolism: None };
+const BARE: AgentDefinition = AgentDefinition {
+    metabolism: None,
+    diet: None,
+};
 
 /// A simulation on a layout drawn as rows, north first: `#` is a wall, anything else floor.
 fn sim_on(rows: &[&str], seed: u64) -> Simulation {
+    Simulation::new(SimConfig {
+        environment: environment_on(rows),
+        seed,
+    })
+}
+
+/// A simulation on `rows` whose ecology keeps `count` berries of `nutrition` on the map.
+fn berry_sim_on(rows: &[&str], nutrition: f64, count: u32, seed: u64) -> Simulation {
+    let berry = KindId::new(builtin::BERRY).unwrap();
+    let ecology = Ecology {
+        items: BTreeMap::from([(berry.clone(), ItemProperties { nutrition })]),
+        maintain: BTreeMap::from([(berry, count)]),
+    };
+    let environment = environment_on(rows)
+        .with_ecology(Arc::new(ecology))
+        .unwrap();
+    Simulation::new(SimConfig { environment, seed })
+}
+
+fn environment_on(rows: &[&str]) -> Environment {
     let kind = |id: &str| KindId::new(id).unwrap();
     let width = rows[0].len() as u32;
     let cells = rows
@@ -31,8 +57,7 @@ fn sim_on(rows: &[&str], seed: u64) -> Simulation {
         })
         .collect();
     let layout = Layout::new(width, rows.len() as u32, cells).unwrap();
-    let environment = Environment::new(Arc::new(builtin::registry()), Arc::new(layout)).unwrap();
-    Simulation::new(SimConfig { environment, seed })
+    Environment::new(Arc::new(builtin::registry()), Arc::new(layout)).unwrap()
 }
 
 /// A simulation on an open floor.
@@ -758,6 +783,19 @@ fn r18_removing_every_agent_leaves_a_started_empty_run() {
 fn with_metabolism(decay: f64, rate: f64) -> AgentDefinition {
     AgentDefinition {
         metabolism: Some(Metabolism { decay, rate }),
+        diet: None,
+    }
+}
+
+/// An agent with a metabolism and a diet giving berries `efficiency`.
+fn berry_eater(decay: f64, rate: f64, efficiency: f64) -> AgentDefinition {
+    let berry = KindId::new(builtin::BERRY).unwrap();
+    AgentDefinition {
+        diet: Some(Arc::new(Diet {
+            id: "test".to_owned(),
+            efficiency: BTreeMap::from([(berry, efficiency)]),
+        })),
+        ..with_metabolism(decay, rate)
     }
 }
 
@@ -975,7 +1013,9 @@ fn r26_energy_is_perceived_at_full_precision() {
 
 #[test]
 fn r24_the_forager_starves_after_about_two_hundred_idle_steps_or_half_that_moving() {
-    let forager = agora_env::bundled::agents().unwrap()[0].1;
+    let forager = agora_env::bundled::agents(&builtin::registry()).unwrap()[0]
+        .1
+        .clone();
 
     let mut idle = sim(3, 3, 0);
     let agent = spawn_with(&mut idle, 1, 1, &forager);
@@ -1002,4 +1042,215 @@ fn r24_the_forager_starves_after_about_two_hundred_idle_steps_or_half_that_movin
         steps += 1;
     }
     assert!((100..=101).contains(&steps), "{steps}");
+}
+
+fn item_cells(view: &ViewState) -> Vec<GridPos> {
+    view.items.iter().map(|item| item.position).collect()
+}
+
+/// The free cell on a one-row grid of `width`, other than the berry's.
+fn other_cell(sim: &Simulation) -> GridPos {
+    let berries = item_cells(&sim.view());
+    let width = sim.view().width;
+    (0..width)
+        .map(|x| GridPos::new(x, 0))
+        .find(|pos| !berries.contains(pos))
+        .unwrap()
+}
+
+#[test]
+fn r27_an_environment_without_an_ecology_has_no_items() {
+    let mut sim = sim(3, 3, 0);
+    assert!(sim.view().items.is_empty());
+    spawn_at(&mut sim, 1, 1);
+    sim.start().unwrap();
+    assert!(sim.view().items.is_empty());
+}
+
+#[test]
+fn r27_items_do_not_block_spawning_or_movement() {
+    // Two berries fill a two-cell grid.
+    let mut sim = berry_sim_on(&[".."], 0.25, 2, 0);
+    assert_eq!(item_cells(&sim.view()).len(), 2);
+    let agent = spawn_at(&mut sim, 0, 0);
+    sim.start().unwrap();
+    step_all(&mut sim, &[(agent, Move::step(Direction::East))]);
+    assert_eq!(position(&sim, agent), GridPos::new(1, 0));
+    // A bare agent does not eat, so both berries remain.
+    assert_eq!(item_cells(&sim.view()).len(), 2);
+}
+
+#[test]
+fn r16_r28_the_maintain_rule_places_items_at_creation() {
+    let sim = berry_sim_on(&["#....", ".#...", "..#..", "...#.", "....#"], 0.25, 12, 7);
+    let view = sim.view();
+    let cells = item_cells(&view);
+    assert_eq!(cells.len(), 12);
+    // Every item is a berry, on its own floor cell, in row-major order.
+    let berry = KindId::new(builtin::BERRY).unwrap();
+    assert!(view.items.iter().all(|item| item.kind == berry));
+    assert!(cells.iter().all(|pos| pos.x != 4 - pos.y), "{cells:?}");
+    let indices: Vec<u32> = cells.iter().map(|pos| pos.y * 5 + pos.x).collect();
+    assert!(
+        indices.windows(2).all(|pair| pair[0] < pair[1]),
+        "{indices:?}"
+    );
+}
+
+#[test]
+fn r28_fewer_items_are_placed_when_no_cell_is_left() {
+    let sim = berry_sim_on(&["..#", "#.."], 0.25, 10, 0);
+    let mut cells = item_cells(&sim.view());
+    cells.sort_by_key(|pos| (pos.y, pos.x));
+    assert_eq!(
+        cells,
+        [(1, 0), (2, 0), (0, 1), (1, 1)].map(|(x, y)| GridPos::new(x, y))
+    );
+}
+
+#[test]
+fn r28_r29_eaten_items_are_replaced_in_a_free_cell_the_same_step() {
+    // One berry on a three-cell row; the agent stands on it and eats it by staying.
+    let mut sim = berry_sim_on(&["..."], 0.25, 1, 3);
+    let berry = item_cells(&sim.view())[0];
+    let agent = spawn_with(&mut sim, berry.x, berry.y, &berry_eater(0.0, 0.0, 1.0));
+    sim.start().unwrap();
+    // Setup and Start do not eat.
+    assert_eq!(item_cells(&sim.view()), [berry]);
+    step_all(&mut sim, &[(agent, Move::stay())]);
+    let replaced = item_cells(&sim.view());
+    assert_eq!(replaced.len(), 1);
+    assert_ne!(
+        replaced[0], berry,
+        "the replacement avoids the agent's cell"
+    );
+}
+
+#[test]
+fn r28_placement_is_deterministic_and_uses_its_own_stream() {
+    let rows = [".....", ".....", ".....", ".....", "....."];
+    let cells = |seed| item_cells(&berry_sim_on(&rows, 0.25, 6, seed).view());
+    assert_eq!(cells(11), cells(11));
+    assert!((0..20).any(|seed| cells(seed) != cells(0)));
+
+    // Placing items does not change where random spawns land.
+    let spawns = |mut sim: Simulation| -> Vec<GridPos> {
+        (0..5)
+            .map(|_| {
+                let agent = sim.spawn(Placement::Random, &BARE).unwrap();
+                position(&sim, agent)
+            })
+            .collect()
+    };
+    assert_eq!(
+        spawns(berry_sim_on(&rows, 0.25, 6, 5)),
+        spawns(sim_on(&rows, 5))
+    );
+}
+
+#[test]
+fn r29_an_agent_eats_edible_food_in_its_cell() {
+    // The berry is in one cell of two; the agent starts in the other.
+    let (decay, nutrition) = (0.5, 0.25);
+    let mut sim = berry_sim_on(&[".."], nutrition, 1, 0);
+    let start = other_cell(&sim);
+    let berry = item_cells(&sim.view())[0];
+    let agent = spawn_with(&mut sim, start.x, start.y, &berry_eater(decay, 0.0, 1.0));
+    sim.start().unwrap();
+
+    let stayed = step_all(&mut sim, &[(agent, Move::stay())]);
+    assert_eq!(energy(&stayed, agent), Some(0.5));
+    let direction = if berry.x > start.x {
+        Direction::East
+    } else {
+        Direction::West
+    };
+    // Eating comes before decay: 0.5 + 0.25 - 0.5.
+    let ate = step_all(&mut sim, &[(agent, Move::step(direction))]);
+    assert_eq!(energy(&ate, agent), Some(0.25));
+    // The berry was replaced in the only other cell, the one the agent left.
+    assert_eq!(item_cells(&sim.view()), [start]);
+}
+
+#[test]
+fn r29_gain_is_nutrition_times_efficiency_capped_at_one() {
+    let mut sim = berry_sim_on(&[".."], 0.5, 1, 0);
+    let start = other_cell(&sim);
+    let agent = spawn_with(&mut sim, start.x, start.y, &berry_eater(0.75, 0.0, 0.5));
+    sim.start().unwrap();
+    // Full energy plus a berry stays capped at 1 before the decay.
+    let berry = item_cells(&sim.view())[0];
+    let toward = |from: GridPos, to: GridPos| {
+        if to.x > from.x {
+            Direction::East
+        } else {
+            Direction::West
+        }
+    };
+    let ate = step_all(&mut sim, &[(agent, Move::step(toward(start, berry)))]);
+    assert_eq!(energy(&ate, agent), Some(0.25));
+    // At 0.25, a berry of nutrition 0.5 at efficiency 0.5 gives 0.25, so the decay of 0.75
+    // leaves the agent at 0.5 - 0.75, which stops at 0.
+    let here = position(&sim, agent);
+    let next = item_cells(&sim.view())[0];
+    let starved = step_all(&mut sim, &[(agent, Move::step(toward(here, next)))]);
+    assert_eq!(
+        starved.removed,
+        [Removal {
+            agent,
+            reason: RemovalReason::Starved
+        }]
+    );
+}
+
+#[test]
+fn r29_inedible_items_stay() {
+    let berry = KindId::new(builtin::BERRY).unwrap();
+    let no_diet = with_metabolism(0.0, 0.0);
+    let empty_diet = AgentDefinition {
+        diet: Some(Arc::new(Diet {
+            id: "nothing".to_owned(),
+            efficiency: BTreeMap::new(),
+        })),
+        ..with_metabolism(0.0, 0.0)
+    };
+    let zero = berry_eater(0.0, 0.0, 0.0);
+    for agent_definition in [BARE, no_diet, empty_diet, zero] {
+        let mut sim = berry_sim_on(&["."], 1.0, 1, 0);
+        let agent = spawn_with(&mut sim, 0, 0, &agent_definition);
+        sim.start().unwrap();
+        step_all(&mut sim, &[(agent, Move::stay())]);
+        assert_eq!(
+            sim.view().items,
+            [ItemView {
+                kind: berry.clone(),
+                position: GridPos::new(0, 0)
+            }]
+        );
+    }
+}
+
+#[test]
+fn r29_the_bundled_forager_eats_bundled_berries() {
+    let forager = agora_env::bundled::agents(&builtin::registry()).unwrap()[0]
+        .1
+        .clone();
+    let environment = agora_env::bundled::environments(Arc::new(builtin::registry()))
+        .unwrap()
+        .into_iter()
+        .find(|(id, _)| *id == "forage-10x10")
+        .unwrap()
+        .1;
+    let mut sim = Simulation::new(SimConfig {
+        environment,
+        seed: 0,
+    });
+    assert_eq!(sim.view().items.len(), 12);
+    let berry = item_cells(&sim.view())[0];
+    let agent = spawn_with(&mut sim, berry.x, berry.y, &forager);
+    sim.start().unwrap();
+    step_all(&mut sim, &[(agent, Move::stay())]);
+    let after = item_cells(&sim.view());
+    assert_eq!(after.len(), 12);
+    assert!(!after.contains(&berry));
 }

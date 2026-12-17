@@ -40,7 +40,7 @@ The SADD and CDD describe further behavior that is not yet covered here and is n
 
 ### Catalog and identifiers
 
-- **SPEC-003-R01:** The catalog has one entry for each bundled environment, with the environment's ID, loaded with the built-in kinds ([SPEC-007-R06](../../simulation/specs/environment-definitions.md#bundled-definitions)): `empty-grid-10x10`, an open 10 × 10 floor, and `divided-10x10`, a 10 × 10 floor divided by a wall with a gap. A run is created from its entry's environment. Each run's simulation seed comes from OS randomness and is written to the server log. The agent catalog has one entry for each bundled agent definition, with its ID ([SPEC-008-R05](../../simulation/specs/agent-definitions.md#bundled-definitions)): `forager`, an agent with only a metabolism. A spawn's agent has its entry's capabilities. There is no request to list either catalog yet.
+- **SPEC-003-R01:** The catalog has one entry for each bundled environment, with the environment's ID, loaded with the built-in kinds ([SPEC-007-R06](../../simulation/specs/environment-definitions.md#bundled-definitions)): `empty-grid-10x10`, an open 10 × 10 floor, `divided-10x10`, a 10 × 10 floor divided by a wall with a gap, and `forage-10x10`, an open 10 × 10 floor that keeps 12 berries on it. A run is created from its entry's environment. Each run's simulation seed comes from OS randomness and is written to the server log. The agent catalog has one entry for each bundled agent definition, with its ID ([SPEC-008-R05](../../simulation/specs/agent-definitions.md#bundled-definitions)): `forager`, an agent with a metabolism and a diet of berries. A spawn's agent has its entry's capabilities. There is no request to list either catalog yet.
 - **SPEC-003-R02:** Run IDs and session IDs are assigned by the server and are unique. Clients treat them as opaque strings. Each successful `join_run` creates a new session.
 
 ### Authority and ownership
@@ -95,7 +95,7 @@ Tests are in `rust/agora-server/tests/sessions_and_runs.rs` and start a server o
 
 | Requirement | Check and expected outcome | Test |
 | --- | --- | --- |
-| R01 | Corner cells of the empty grid spawn; cells at x = 10 or y = 10 are out of bounds. In the divided grid, wall cells are blocked and the gap and floor cells spawn. | `r01_*` |
+| R01 | Corner cells of the empty grid spawn; cells at x = 10 or y = 10 are out of bounds. In the divided grid, wall cells are blocked and the gap and floor cells spawn. The forage grid's view has 12 berries on distinct cells, and its corners spawn. | `r01_*` |
 | R02 | Run IDs and session IDs from several creates and joins are all distinct. | `r02_*` |
 | R03 | A joining session's Start returns `not_creator`; the creator's succeeds. A non-owner's entry returns `agent_not_owned`; the owner's is accepted. | `r03_*` |
 | R04 | Start with no agents returns `start_not_eligible` and leaves setup; a connected viewer makes it eligible and a disconnected one doesn't; a second Start returns `run_already_started`. | `r04_*` |

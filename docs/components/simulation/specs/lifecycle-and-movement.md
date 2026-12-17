@@ -23,6 +23,7 @@ This spec defines the observable behavior of the [simulation component](../cdd.m
 - agent kinds, from the run's kind registry ([SPEC-006](kinds-and-appearance.md))
 - terrain that blocks movement
 - metabolism: energy, the effort moves spend, decay, starvation and the removal of starved agents, and agents perceiving their energy
+- items placed and kept on the map by the environment's ecology, and agents eating them by their diets
 - reflection of simulation components, for inspection
 
 It is extended feature by feature. Each change updates these requirements together with the implementation and its tests.
@@ -35,7 +36,9 @@ The CDD and [SADD](../../../architecture/sadd.md) define further behavior that i
 - clearing a pending action on reconnection
 - live edits, including changing terrain
 - sight, which will use terrain's `blocks_sight` flag
-- food and eating, in the Interactions stage, and ecology rules (AGORA-005 chunk 4.4)
+- agents seeing items, which comes with sight (AGORA-005 chunk 5); until then an agent notices food only by its energy rising
+- ecology rules other than keeping a number of items on the map, such as respawn delays
+- an explicit eat action
 
 Server responsibilities are out of scope: connections, authority, pacing, deadlines, request correlation, and wire formats. Wire representations belong to shared contracts.
 
@@ -44,13 +47,16 @@ Server responsibilities are out of scope: connections, authority, pacing, deadli
 - **State N:** the world-state identifier. A new simulation starts at state 0. Only a real step increments it.
 - **Setup:** the phase before Start. **Started:** the phase after Start. Collection and started-empty are statuses of a started run.
 - **Metabolism**, **energy**, and **effort:** every agent's actions spend effort. An agent with a metabolism ([SPEC-008-R02](agent-definitions.md#capability-reference)) also has energy from 0 to 1, and the step converts its effort to an energy cost.
+- **Item:** a thing of an item kind ([SPEC-006](kinds-and-appearance.md)) lying in a cell, such as a berry. Items do not move.
+- **Ecology:** the environment's item properties, such as nutrition, and its rules, such as the **maintain rule**, which keeps a number of items of each kind on the map ([SPEC-007-R08](environment-definitions.md#ecology-files)). An environment without an ecology has no items.
+- **Diet** and **efficiency:** the item kinds an agent can eat, each with the share of its nutrition the agent gains ([SPEC-008-R06](agent-definitions.md#diets)). An item kind is **edible** to an agent whose diet gives it an efficiency above 0.
 - **Operations are synchronous.** Each call completes before the next is processed, so callers never observe the execution phase. The server serializes calls into one simulation.
 
 ## Requirements
 
 ### Creation and coordinates
 
-- **SPEC-001-R01:** Creating a simulation takes an environment ([SPEC-007](environment-definitions.md)) and a run seed. It cannot fail, because an environment is already checked ([SPEC-007-R02](environment-definitions.md#layouts-and-environments)). The grid has the layout's width and height, and each cell has the layout's terrain kind. The kind registry is the environment's ([SPEC-006](kinds-and-appearance.md)), and every spawned agent has the built-in `agent` kind ([SPEC-006-R04](kinds-and-appearance.md#built-in-kinds)), which the environment's registry declares. The new simulation is in setup at state 0 with no agents.
+- **SPEC-001-R01:** Creating a simulation takes an environment ([SPEC-007](environment-definitions.md)) and a run seed. It cannot fail, because an environment is already checked ([SPEC-007-R02](environment-definitions.md#layouts-and-environments)). The grid has the layout's width and height, and each cell has the layout's terrain kind. The kind registry is the environment's ([SPEC-006](kinds-and-appearance.md)), and every spawned agent has the built-in `agent` kind ([SPEC-006-R04](kinds-and-appearance.md#built-in-kinds)), which the environment's registry declares. The new simulation is in setup at state 0 with no agents, and with the items its ecology's maintain rule places (R28).
 - **SPEC-001-R02:** Cells use unsigned `(x, y)` coordinates. `(0, 0)` is the south-west corner; `x` grows east and `y` grows north. North is `y + 1`, east is `x + 1`, south is `y − 1`, and west is `x − 1`. A cell is in bounds when `x < width` and `y < height`.
 
 ### Spawning
@@ -97,7 +103,7 @@ Server responsibilities are out of scope: connections, authority, pacing, deadli
   - No per-action outcome is returned.
 - **SPEC-001-R14:** At most one agent occupies any cell at all times.
 - **SPEC-001-R15:** After all moves execute, the state ID goes from N to N+1 and the accepted actions are cleared. Advancing returns the agents the step removed (R25) and an observation for every remaining agent (R26), keyed by agent ID and labeled N+1. Collection then targets N+1.
-- **SPEC-001-R21:** A step runs in the stages of CDD-001's [stage table](../cdd.md#step-stages), in that order, and each stage finishes before the next begins: moves run in the Actions stage, energy is accounted in the Metabolism stage, starved agents are removed in the Removal stage, the state ID changes in the Commit stage, and observations are generated in Perception, which also produces Start's observations. Building the simulation fails if two of its systems have conflicting access to the same data without a declared order. A step runs on a single thread.
+- **SPEC-001-R21:** A step runs in the stages of CDD-001's [stage table](../cdd.md#step-stages), in that order, and each stage finishes before the next begins: moves run in the Actions stage, agents eat in the Interactions stage, energy is accounted in the Metabolism stage, starved agents are removed in the Removal stage, items are kept up in the Ecology stage, the state ID changes in the Commit stage, and observations are generated in Perception, which also produces Start's observations. Building the simulation fails if two of its systems have conflicting access to the same data without a declared order. A step runs on a single thread.
 
 ### Metabolism
 
@@ -107,9 +113,16 @@ Server responsibilities are out of scope: connections, authority, pacing, deadli
 - **SPEC-001-R25:** In the Removal stage, starving agents are removed: each frees its cell and leaves the run, as in R18, and its ID is not reused. The step's result lists the agents it removed, in ascending ID order, each with the reason *starved*. A removed agent has no observation of the new state, and a started run whose last agent starves is started-empty. Removal happens after every action of the step, so an agent that starves still made its move, and its cell is free from the next step.
 - **SPEC-001-R26:** An observation holds what the agent perceives. An agent with a metabolism perceives its energy at full precision, after the step's Metabolism stage; an agent without one has no energy in its observation, so a bare agent's observation is empty.
 
+### Items and eating
+
+- **SPEC-001-R27:** An item lies in one cell, and a cell holds at most one item. Items do not block spawning or movement, so an agent can spawn or move onto a cell with an item, and an agent that does not eat it leaves it there.
+- **SPEC-001-R28:** The maintain rule runs once when the simulation is created and then in the Ecology stage of every step, after the Removal stage. For each kind it names, in kind ID order, it places items of that kind until the map holds the rule's count of them. Each item goes in a cell drawn uniformly from the run's ecology stream (R17) among the cells that can hold one: in bounds, with terrain that does not block movement, and holding no agent and no item. When no such cell is left, fewer items are placed. So an item eaten in a step is replaced in the same step, never in the eater's cell, and a cell freed by a removal can receive one.
+- **SPEC-001-R29:** In the Interactions stage, after the Actions stage, each agent with a diet whose cell holds an item of a kind that is edible to it eats the item, whether it moved there or stayed: its energy rises by the item's nutrition from the ecology times the diet's efficiency, capped at 1, and the item is removed. Eating comes before the Metabolism stage, so a step's decay and effort cost apply after the gain. An agent without a diet, or whose diet gives the kind efficiency 0, does not eat it, and the item stays. Setup and Start do not eat.
+- **SPEC-001-R30:** An agent with a diet records how many items of each kind it has eaten, for inspection (R19). It is not part of the agent's observation.
+
 ### Viewer state
 
-- **SPEC-001-R16:** In any phase, the viewer state returns the current state ID, the grid dimensions, and every agent's ID, kind, and position in ascending ID order. It is separate from agent observations. The simulation also exposes its kind registry.
+- **SPEC-001-R16:** In any phase, the viewer state returns the current state ID, the grid dimensions, every agent's ID, kind, and position in ascending ID order, and every item's kind and position in row-major cell order from the south-west corner (`y * width + x`). It is separate from agent observations. The simulation also exposes its kind registry.
 
 ### Terrain
 
@@ -125,11 +138,11 @@ Server responsibilities are out of scope: connections, authority, pacing, deadli
 
 ### Reproducibility
 
-- **SPEC-001-R17:** Within the same build and platform, two simulations with the same configuration, including the seed, that receive the same ordered sequence of operations produce identical results and viewer states. Each run has its own random streams, derived from its seed with ChaCha8: stream 0 is reserved for environment generation, stream 1 is for spawning, and stream 2 is for shuffling execution order. Drawing from one stream does not affect another.
+- **SPEC-001-R17:** Within the same build and platform, two simulations with the same configuration, including the seed, that receive the same ordered sequence of operations produce identical results and viewer states. Each run has its own random streams, derived from its seed with ChaCha8: stream 0 is reserved for environment generation, stream 1 is for spawning, stream 2 is for shuffling execution order, and stream 3 is for placing items by ecology rules. Drawing from one stream does not affect another.
 
 ## Interfaces and data
 
-The Rust API is `agora_sim::Simulation`, created from a `SimConfig` holding an `agora_env::Environment` and a seed. Operation names map to `new`, `spawn`, `start`, `submit`, `readiness`, `advance`, `view`, `remove`, `kinds`, `terrain`, and `agent_count`. `spawn` takes an `agora_env::AgentDefinition`, `advance` returns an `Advanced` with the step's `Removal`s and its `Observations`, and an `Observation`'s `energy` is present for an agent with a metabolism. `MOVE_EFFORT` is the effort per cell moved. Error variants correspond to the error names above. These are internal package interfaces, not wire contracts.
+The Rust API is `agora_sim::Simulation`, created from a `SimConfig` holding an `agora_env::Environment` and a seed. Operation names map to `new`, `spawn`, `start`, `submit`, `readiness`, `advance`, `view`, `remove`, `kinds`, `terrain`, and `agent_count`. `spawn` takes an `agora_env::AgentDefinition`, `view` returns a `ViewState` whose `items` are `ItemView`s, `advance` returns an `Advanced` with the step's `Removal`s and its `Observations`, and an `Observation`'s `energy` is present for an agent with a metabolism. `MOVE_EFFORT` is the effort per cell moved. Error variants correspond to the error names above. These are internal package interfaces, not wire contracts.
 
 ## Acceptance criteria and verification
 
@@ -149,16 +162,20 @@ Tests are in `rust/agora-sim/tests/lifecycle_and_movement.rs`, except R19's, whi
 | R24 | Energy falls by decay plus effort times rate, and effort is cleared after each step; energy stops at 0, including when the cost is larger than what is left; the bundled forager starves after 200 or 201 idle steps and 100 or 101 moving steps. | `r24_*` |
 | R25 | A starving agent is reported as starved and removed, without an observation, leaving the run started-empty when it was the last; several are reported in ID order and their cells can be entered next step; a removed agent cannot submit or be removed again. | `r24_r25_*`, `r25_*` |
 | R26 | Energy is observed at full precision. | `r26_*` |
+| R27 | An environment without an ecology has no items; agents spawn and move onto items, and a bare agent leaves them. | `r27_*` |
+| R28 | Items are placed at creation on distinct floor cells, never on walls; fewer are placed when cells run out; an eaten item is replaced the same step away from the eater; placement repeats with a seed, differs across seeds, and does not change random spawns. | `r16_r28_*`, `r28_*`, `r28_r29_*` |
+| R29 | An agent eats edible food it moves onto or stays on, gaining nutrition times efficiency capped at 1 before decay; agents without a diet, with an empty diet, or with efficiency 0 leave the item; the bundled forager eats the bundled berries. | `r29_*`, `r28_r29_*` |
+| R30 | A forager's record counts each berry it eats. | `r30_*` (unit test) |
 | R08 | Each rejection returns its error, and a rejected submission leaves the slot open. | `r08_*` |
 | R09 | A second submission for the same agent and state is rejected; the first action executes. | `r09_*` |
 | R10 | Each status is reported, and missing agents shrink as actions are accepted. | `r10_*` |
 | R11 | Advancing before the run is ready fails without changes. | `r11_*` |
 | R12, R13, R14 | Blocked moves, edges, and blocking terrain fail. Contested cells and follow-the-leader moves produce both possible outcomes depending on shuffle order, and cells are never shared. | `r12_*`, `r13_*`, `r14_*` |
 | R15 | The state ID increments, observations carry N+1, and actions clear. | `r15_*` |
-| R16 | View contents, including each agent's kind, in setup and after steps. | `r16_*` |
+| R16 | View contents, including each agent's kind, in setup and after steps, and items in row-major order. | `r16_*`, `r16_r28_*` |
 | R17 | Identical seeds and inputs give identical histories; different seeds can differ. | `r17_*` |
-| R19 | Every component on an agent entity, including energy, effort, and metabolism, is registered for reflection. | `r19_*` (unit test) |
-| R21 | The stage order in code matches the CDD's table; the step schedule runs stages in that order, and the order holds across stages with no systems; unordered conflicting systems fail the build and ordering them fixes it. Moves, metabolism, removal, the state change, and observations are covered by R12 to R15 and R22 to R26. | `r21_*` (unit tests) |
+| R19 | Every component on an agent entity, including energy, effort, metabolism, diet, and the eaten record, and on an item entity, is registered for reflection. | `r19_*` (unit test) |
+| R21 | The stage order in code matches the CDD's table; the step schedule runs stages in that order, and the order holds across stages with no systems; unordered conflicting systems fail the build and ordering them fixes it. Moves, eating, metabolism, removal, item upkeep, the state change, and observations are covered by R12 to R15 and R22 to R29. | `r21_*` (unit tests) |
 | R18 | Removal frees the cell without changing the state or reusing the ID; unknown agents fail; a removed agent's action is discarded; removing the only missing agent makes the run ready; removing every agent leaves it started-empty. | `r18_*` |
 
 ## Open questions

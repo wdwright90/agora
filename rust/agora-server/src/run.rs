@@ -9,9 +9,9 @@ use std::future;
 
 use agora_env::{AgentDefinition, Environment, KindRegistry, Look, TerrainClass};
 use agora_protocol::{
-    AgentObservation, AgentView, Appearance, CatalogEntryId, CloseReason, IntervalMs, Kind, KindId,
-    Observation, Pacing, PacingMode, RemovalReason, RunId, RunPhase, ServerMessage, SessionId,
-    Shape, StateId, Unit, View,
+    AgentObservation, AgentView, Appearance, CatalogEntryId, CloseReason, IntervalMs, ItemView,
+    Kind, KindId, Observation, Pacing, PacingMode, RemovalReason, RunId, RunPhase, ServerMessage,
+    SessionId, Shape, StateId, Unit, View,
 };
 use agora_sim::{
     AgentId, Move, Observations, Placement, Removal, SimConfig, Simulation, SpawnError, Status,
@@ -711,6 +711,15 @@ impl Run {
                     kind: wire_kind_id(&agent.kind),
                     x: agent.position.x,
                     y: agent.position.y,
+                })
+                .collect(),
+            items: view
+                .items
+                .iter()
+                .map(|item| ItemView {
+                    kind: wire_kind_id(&item.kind),
+                    x: item.position.x,
+                    y: item.position.y,
                 })
                 .collect(),
         }

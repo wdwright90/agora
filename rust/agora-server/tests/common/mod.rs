@@ -11,7 +11,7 @@ use agora_protocol::{
     EntryResult, ErrorCode, ErrorResponse, PROTOCOL_VERSION, Pacing, PacingMode, Placement,
     RequestId, RunId, ServerMessage, StateId, View, Watching,
 };
-use agora_server::{DIVIDED_10X10, EMPTY_GRID_10X10, FORAGER, ServerConfig, serve};
+use agora_server::{DIVIDED_10X10, EMPTY_GRID_10X10, FORAGE_10X10, FORAGER, ServerConfig, serve};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -45,7 +45,12 @@ pub fn divided() -> CatalogEntryId {
     CatalogEntryId::new(DIVIDED_10X10).unwrap()
 }
 
-/// The bundled forager, an agent with a metabolism.
+/// An open 10 × 10 grid whose ecology keeps 12 berries on it.
+pub fn forage() -> CatalogEntryId {
+    CatalogEntryId::new(FORAGE_10X10).unwrap()
+}
+
+/// The bundled forager, an agent with a metabolism and a diet of berries.
 pub fn forager() -> AgentDefinitionId {
     AgentDefinitionId::new(FORAGER).unwrap()
 }

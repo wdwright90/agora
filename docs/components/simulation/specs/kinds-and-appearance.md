@@ -16,7 +16,6 @@ It covers the registry's contents and rules, and the built-in kinds used by the 
 
 Not yet covered, and not implemented:
 
-- items in cells (food)
 - sight, which reports appearance rather than kind IDs, so a kind that looks like another cannot be told apart by name
 - declaring kinds in environment definitions rather than code
 - species with their own appearance

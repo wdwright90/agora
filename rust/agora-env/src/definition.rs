@@ -1,4 +1,4 @@
-//! Layout and environment files in TOML (SPEC-007).
+//! Layout and environment files in TOML (SPEC-007). Ecology files are in `ecology`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -6,6 +6,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::ecology::{Ecology, EcologyError};
 use crate::environment::{Environment, EnvironmentError};
 use crate::kinds::{EmptyKindId, KindId, KindRegistry, Look};
 use crate::layout::{Layout, LayoutError};
@@ -42,8 +43,12 @@ pub enum DefinitionError {
     Layout(#[from] LayoutError),
     #[error("layout {0:?} does not exist")]
     UnknownLayout(String),
+    #[error("ecology {0:?} does not exist")]
+    UnknownEcology(String),
     #[error(transparent)]
     Environment(#[from] EnvironmentError),
+    #[error(transparent)]
+    Ecology(#[from] EcologyError),
 }
 
 #[derive(Deserialize)]
@@ -57,6 +62,7 @@ struct LayoutFile {
 #[serde(deny_unknown_fields)]
 struct EnvironmentFile {
     layout: String,
+    ecology: Option<String>,
 }
 
 impl Layout {
@@ -71,18 +77,32 @@ impl Layout {
 }
 
 impl Environment {
-    /// Load an environment from a TOML environment file. Its layout is looked up by ID in
-    /// `layouts`, which were loaded with the same `kinds`.
+    /// Load an environment from a TOML environment file. Its layout and optional ecology are
+    /// looked up by ID in `layouts` and `ecologies`, which were loaded with the same `kinds`.
     pub fn from_toml(
         source: &str,
         kinds: Arc<KindRegistry>,
         layouts: &BTreeMap<String, Arc<Layout>>,
+        ecologies: &BTreeMap<String, Arc<Ecology>>,
     ) -> Result<Self, DefinitionError> {
         let file: EnvironmentFile = toml::from_str(source)?;
         let layout = layouts
             .get(&file.layout)
             .ok_or(DefinitionError::UnknownLayout(file.layout))?;
-        Ok(Environment::new(kinds, Arc::clone(layout))?)
+        let ecology = file
+            .ecology
+            .map(|id| {
+                ecologies
+                    .get(&id)
+                    .cloned()
+                    .ok_or(DefinitionError::UnknownEcology(id))
+            })
+            .transpose()?;
+        let environment = Environment::new(kinds, Arc::clone(layout))?;
+        Ok(match ecology {
+            Some(ecology) => environment.with_ecology(ecology)?,
+            None => environment,
+        })
     }
 }
 

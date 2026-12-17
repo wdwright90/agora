@@ -6,6 +6,7 @@ use std::sync::Arc;
 use agora_env::{AgentDefinition, Environment, KindId, KindRegistry, Look};
 use bevy_ecs::prelude::*;
 use bevy_ecs::reflect::{AppTypeRegistry, ReflectComponent};
+use bevy_ecs::system::RunSystemOnce;
 use bevy_reflect::Reflect;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
@@ -15,9 +16,9 @@ use crate::error::{
 };
 use crate::schedule::{self, Perceive, Stage};
 use crate::types::{
-    Advanced, AgentId, AgentView, GridPos, MOVE_EFFORT, MOVEMENT_BUDGET, Move, Observation,
-    Observations, Placement, Readiness, Removal, RemovalReason, StateId, Status, Submission,
-    ViewState,
+    Advanced, AgentId, AgentView, GridPos, ItemView, MOVE_EFFORT, MOVEMENT_BUDGET, Move,
+    Observation, Observations, Placement, Readiness, Removal, RemovalReason, StateId, Status,
+    Submission, ViewState,
 };
 
 /// ChaCha stream reserved for future environment generation.
@@ -25,11 +26,12 @@ use crate::types::{
 const GENERATION_STREAM: u64 = 0;
 const SPAWN_STREAM: u64 = 1;
 const SHUFFLE_STREAM: u64 = 2;
+const ECOLOGY_STREAM: u64 = 3;
 
 /// Configuration for creating a simulation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SimConfig {
-    /// The run's kinds and terrain layout (SPEC-007).
+    /// The run's kinds, terrain layout, and optional ecology (SPEC-007).
     pub environment: Environment,
     /// Run seed from which all of the run's random streams are derived.
     pub seed: u64,
@@ -71,6 +73,32 @@ struct Metabolism {
     rate: f64,
 }
 
+/// Marks an item entity, such as a berry. Items lie in cells without blocking movement, and a
+/// cell holds at most one.
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+struct Item;
+
+/// The efficiency of each item kind an agent can eat. Only agents with a diet have it, and
+/// they also have a metabolism.
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+struct Diet(BTreeMap<KindId, f64>);
+
+/// How many items of each kind an agent has eaten, for inspection rather than perception.
+/// Agents with a diet have it.
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+struct Eaten(BTreeMap<KindId, u64>);
+
+/// The run's ecology: each item kind's nutrition, and how many of each kind the maintain rule
+/// keeps on the map, in kind ID order. Empty for an environment without an ecology.
+#[derive(Resource, Default)]
+struct Ecology {
+    nutrition: BTreeMap<KindId, f64>,
+    maintain: Vec<(KindId, u32)>,
+}
+
 /// The run's kind registry and the kind given to spawned agents: the built-in agent kind
 /// until spawning names a kind.
 #[derive(Resource)]
@@ -95,6 +123,9 @@ struct Grid {
     /// free cells in a fixed order for random spawning. It mirrors the agents' `Position`
     /// components and is updated alongside them on every spawn and move.
     occupancy: Vec<Option<AgentId>>,
+    /// Which item entity, if any, lies in each cell, in row-major order. It mirrors the items'
+    /// `Position` components; items do not move.
+    items: Vec<Option<Entity>>,
 }
 
 impl Grid {
@@ -106,6 +137,12 @@ impl Grid {
     /// Whether a cell can be entered: its terrain does not block movement and no agent is in it.
     fn is_free(&self, index: usize) -> bool {
         !self.blocked[index] && self.occupancy[index].is_none()
+    }
+
+    /// Whether an item can be placed in a cell: its terrain does not block movement and it
+    /// holds no agent and no item.
+    fn can_hold_item(&self, index: usize) -> bool {
+        self.is_free(index) && self.items[index].is_none()
     }
 
     fn position(&self, index: usize) -> GridPos {
@@ -153,6 +190,8 @@ struct Perceived(Option<Observations>);
 struct RunRng {
     spawn: ChaCha8Rng,
     shuffle: ChaCha8Rng,
+    /// Item placement by ecology rules.
+    ecology: ChaCha8Rng,
 }
 
 fn stream(seed: u64, stream: u64) -> ChaCha8Rng {
@@ -173,7 +212,8 @@ pub struct Simulation {
 }
 
 impl Simulation {
-    /// Create a simulation in setup at state 0.
+    /// Create a simulation in setup at state 0. The ecology's maintain rule places its items
+    /// now, so they are present during setup (SPEC-001-R28).
     pub fn new(config: SimConfig) -> Self {
         let SimConfig { environment, seed } = config;
         let kinds = environment.kinds();
@@ -201,6 +241,9 @@ impl Simulation {
             types.register::<Energy>();
             types.register::<Exertion>();
             types.register::<Metabolism>();
+            types.register::<Item>();
+            types.register::<Diet>();
+            types.register::<Eaten>();
         }
         world.insert_resource(types);
         world.insert_resource(Grid {
@@ -209,6 +252,22 @@ impl Simulation {
             terrain,
             blocked,
             occupancy: vec![None; cells],
+            items: vec![None; cells],
+        });
+        world.insert_resource(match environment.ecology() {
+            Some(ecology) => Ecology {
+                nutrition: ecology
+                    .items
+                    .iter()
+                    .map(|(kind, properties)| (kind.clone(), properties.nutrition))
+                    .collect(),
+                maintain: ecology
+                    .maintain
+                    .iter()
+                    .map(|(kind, &count)| (kind.clone(), count))
+                    .collect(),
+            },
+            None => Ecology::default(),
         });
         world.insert_resource(Kinds {
             registry: Arc::clone(kinds),
@@ -227,13 +286,16 @@ impl Simulation {
         world.insert_resource(RunRng {
             spawn: stream(seed, SPAWN_STREAM),
             shuffle: stream(seed, SHUFFLE_STREAM),
+            ecology: stream(seed, ECOLOGY_STREAM),
         });
 
         let mut step = schedule::step_schedule();
         step.add_systems((
             execute_actions.in_set(Stage::Actions),
+            eat.in_set(Stage::Interactions),
             metabolize.in_set(Stage::Metabolism),
             remove_starving.in_set(Stage::Removal),
+            maintain_items.in_set(Stage::Ecology),
             commit_step.in_set(Stage::Commit),
         ));
         let mut perceive = schedule::new_schedule(Perceive);
@@ -244,6 +306,9 @@ impl Simulation {
         perceive
             .initialize(&mut world)
             .expect("the perception schedule has no ambiguous systems");
+        world
+            .run_system_once(maintain_items)
+            .expect("the maintain rule runs");
 
         Self {
             world,
@@ -313,6 +378,9 @@ impl Simulation {
                     rate: metabolism.rate,
                 },
             ));
+        }
+        if let Some(diet) = &agent.diet {
+            entity.insert((Diet(diet.efficiency.clone()), Eaten(BTreeMap::new())));
         }
         let entity = entity.id();
         self.world.resource_mut::<Agents>().0.insert(id, entity);
@@ -463,11 +531,24 @@ impl Simulation {
                 position: self.position(entity),
             })
             .collect();
+        let items = grid
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                let kind = self.world.get::<Kind>((*item)?).expect("item has a kind");
+                Some(ItemView {
+                    kind: kind.0.clone(),
+                    position: grid.position(index),
+                })
+            })
+            .collect();
         ViewState {
             state: self.world.resource::<Lifecycle>().state,
             width: grid.width,
             height: grid.height,
             agents,
+            items,
         }
     }
 
@@ -561,6 +642,34 @@ fn execute_move(grid: &mut Grid, agent: AgentId, position: &mut GridPos, action:
     1
 }
 
+/// Interactions stage: each agent with a diet eats the item in its cell if the diet gives the
+/// item's kind an efficiency above 0, gaining nutrition times efficiency, capped at 1. The
+/// item is removed and counted in the agent's record. Inedible items stay (SPEC-001-R29).
+fn eat(
+    mut grid: ResMut<Grid>,
+    ecology: Res<Ecology>,
+    mut eaters: Query<(&Position, &Diet, &mut Energy, &mut Eaten)>,
+    items: Query<&Kind, With<Item>>,
+    mut commands: Commands,
+) {
+    for (position, diet, mut energy, mut eaten) in &mut eaters {
+        let index = grid.index(position.0).expect("agent position is in bounds");
+        let Some(item) = grid.items[index] else {
+            continue;
+        };
+        let kind = &items.get(item).expect("item has a kind").0;
+        let efficiency = diet.0.get(kind).copied().unwrap_or(0.0);
+        if efficiency <= 0.0 {
+            continue;
+        }
+        let nutrition = ecology.nutrition.get(kind).copied().unwrap_or(0.0);
+        energy.0 = (energy.0 + nutrition * efficiency).min(1.0);
+        *eaten.0.entry(kind.clone()).or_default() += 1;
+        grid.items[index] = None;
+        commands.entity(item).despawn();
+    }
+}
+
 /// An agent's metabolism and energy, present together or not at all.
 type MetabolismMut<'a> = (&'a Metabolism, &'a mut Energy);
 
@@ -610,6 +719,45 @@ fn remove_starving(
     }
 }
 
+/// Ecology stage, and once at creation: for each kind in the maintain rule, in kind ID order,
+/// place items until the map holds the rule's count. Each goes in a cell drawn uniformly from
+/// the ecology stream among cells that can hold an item; when none is left, fewer are placed
+/// (SPEC-001-R28).
+fn maintain_items(
+    mut grid: ResMut<Grid>,
+    ecology: Res<Ecology>,
+    mut rng: ResMut<RunRng>,
+    items: Query<&Kind, With<Item>>,
+    mut commands: Commands,
+) {
+    use rand::RngExt;
+
+    // Count before placing: items spawned below exist only once the commands are applied.
+    let mut present: BTreeMap<&KindId, usize> = BTreeMap::new();
+    for &item in grid.items.iter().flatten() {
+        *present
+            .entry(&items.get(item).expect("item has a kind").0)
+            .or_default() += 1;
+    }
+    for (kind, count) in &ecology.maintain {
+        let present = present.get(kind).copied().unwrap_or(0);
+        let mut free: Vec<usize> = (0..grid.items.len())
+            .filter(|&i| grid.can_hold_item(i))
+            .collect();
+        for _ in present..*count as usize {
+            if free.is_empty() {
+                break;
+            }
+            let index = free.remove(rng.ecology.random_range(0..free.len()));
+            let position = grid.position(index);
+            let item = commands
+                .spawn((Item, Kind(kind.clone()), Position(position)))
+                .id();
+            grid.items[index] = Some(item);
+        }
+    }
+}
+
 /// Commit stage: the state ID goes from N to N+1 (SPEC-001-R15).
 fn commit_step(mut lifecycle: ResMut<Lifecycle>) {
     lifecycle.state.0 += 1;
@@ -644,9 +792,13 @@ mod tests {
 
     use super::*;
 
-    /// SPEC-001-R19: every component on an agent entity is registered for reflection.
-    #[test]
-    fn r19_agent_components_are_reflectable() {
+    /// A simulation on a 3 x 3 floor whose ecology keeps `berries` berries of nutrition 0.25.
+    fn berry_sim(berries: u32) -> Simulation {
+        let berry = KindId::new(agora_env::builtin::BERRY).unwrap();
+        let ecology = agora_env::Ecology {
+            items: BTreeMap::from([(berry.clone(), agora_env::ItemProperties { nutrition: 0.25 })]),
+            maintain: BTreeMap::from([(berry, berries)]),
+        };
         let environment = agora_env::Environment::new(
             Arc::new(agora_env::builtin::registry()),
             Arc::new(
@@ -654,20 +806,24 @@ mod tests {
                     .unwrap(),
             ),
         )
+        .unwrap()
+        .with_ecology(Arc::new(ecology))
         .unwrap();
-        let mut sim = Simulation::new(SimConfig {
+        Simulation::new(SimConfig {
             environment,
             seed: 0,
-        });
-        let forager = AgentDefinition {
-            metabolism: Some(agora_env::Metabolism {
-                decay: 0.1,
-                rate: 1.0,
-            }),
-        };
-        let agent = sim.spawn(Placement::Random, &forager).unwrap();
-        let entity = sim.world.resource::<Agents>().0[&agent];
+        })
+    }
 
+    /// The bundled forager: a metabolism and a diet of berries.
+    fn forager() -> AgentDefinition {
+        agora_env::bundled::agents(&agora_env::builtin::registry()).unwrap()[0]
+            .1
+            .clone()
+    }
+
+    /// The type IDs of an entity's components, each checked to be registered for reflection.
+    fn reflected_components(sim: &Simulation, entity: Entity) -> Vec<TypeId> {
         let types = sim.world.resource::<AppTypeRegistry>().read();
         let mut found: Vec<TypeId> = Vec::new();
         for info in sim.world.inspect_entity(entity).unwrap() {
@@ -676,10 +832,20 @@ mod tests {
                 .expect("simulation components are Rust types");
             assert!(
                 types.get_type_data::<ReflectComponent>(type_id).is_some(),
-                "an agent component is not registered for reflection: {type_id:?}"
+                "a component is not registered for reflection: {type_id:?}"
             );
             found.push(type_id);
         }
+        found
+    }
+
+    /// SPEC-001-R19: every component on an agent or item entity is registered for reflection.
+    #[test]
+    fn r19_agent_and_item_components_are_reflectable() {
+        let mut sim = berry_sim(1);
+        let agent = sim.spawn(Placement::Random, &forager()).unwrap();
+        let entity = sim.world.resource::<Agents>().0[&agent];
+        let found = reflected_components(&sim, entity);
         for expected in [
             TypeId::of::<Agent>(),
             TypeId::of::<Kind>(),
@@ -687,6 +853,25 @@ mod tests {
             TypeId::of::<Energy>(),
             TypeId::of::<Exertion>(),
             TypeId::of::<Metabolism>(),
+            TypeId::of::<Diet>(),
+            TypeId::of::<Eaten>(),
+        ] {
+            assert!(found.contains(&expected));
+        }
+
+        let item = sim
+            .world
+            .resource::<Grid>()
+            .items
+            .iter()
+            .flatten()
+            .copied()
+            .next();
+        let found = reflected_components(&sim, item.expect("the berry was placed"));
+        for expected in [
+            TypeId::of::<Item>(),
+            TypeId::of::<Kind>(),
+            TypeId::of::<Position>(),
         ] {
             assert!(found.contains(&expected));
         }
@@ -696,21 +881,8 @@ mod tests {
     /// moves, and the Metabolism stage clears it.
     #[test]
     fn r22_r23_an_agent_without_a_metabolism_records_effort() {
-        use bevy_ecs::system::RunSystemOnce;
-
-        let environment = agora_env::Environment::new(
-            Arc::new(agora_env::builtin::registry()),
-            Arc::new(
-                agora_env::Layout::filled(3, 3, KindId::new(agora_env::builtin::FLOOR).unwrap())
-                    .unwrap(),
-            ),
-        )
-        .unwrap();
-        let mut sim = Simulation::new(SimConfig {
-            environment,
-            seed: 0,
-        });
-        let bare = AgentDefinition { metabolism: None };
+        let mut sim = berry_sim(0);
+        let bare = AgentDefinition::default();
         let agent = sim
             .spawn(Placement::Cell(GridPos::new(1, 1)), &bare)
             .unwrap();
@@ -728,5 +900,33 @@ mod tests {
         sim.world.run_system_once(metabolize).unwrap();
         assert_eq!(sim.world.get::<Exertion>(entity).unwrap().0, 0.0);
         assert!(sim.world.get::<Energy>(entity).is_none());
+    }
+
+    /// SPEC-001-R30: an agent with a diet records how many items of each kind it ate.
+    #[test]
+    fn r30_an_agent_records_what_it_ate() {
+        // Every cell holds a berry, so the forager eats one each step.
+        let mut sim = berry_sim(9);
+        let agent = sim
+            .spawn(Placement::Cell(GridPos::new(0, 0)), &forager())
+            .unwrap();
+        let entity = sim.world.resource::<Agents>().0[&agent];
+        let berry = KindId::new(agora_env::builtin::BERRY).unwrap();
+        assert!(sim.world.get::<Eaten>(entity).unwrap().0.is_empty());
+        sim.start().unwrap();
+        for (steps, direction) in [crate::Direction::North, crate::Direction::East]
+            .into_iter()
+            .enumerate()
+        {
+            sim.submit(Submission {
+                agent,
+                target_state: sim.readiness().state,
+                action: Move::step(direction),
+            })
+            .unwrap();
+            sim.advance().unwrap();
+            let eaten = &sim.world.get::<Eaten>(entity).unwrap().0;
+            assert_eq!(eaten, &BTreeMap::from([(berry.clone(), steps as u64 + 1)]));
+        }
     }
 }

@@ -142,7 +142,7 @@ fn r05_versions_parse_as_semver_core() {
     ] {
         assert!(bad.parse::<ProtocolVersion>().is_err(), "{bad:?}");
     }
-    assert_eq!(PROTOCOL_VERSION.to_string(), "0.8.0");
+    assert_eq!(PROTOCOL_VERSION.to_string(), "0.9.0");
 }
 
 #[test]
@@ -150,11 +150,11 @@ fn r06_mvp_compatibility_requires_an_exact_match() {
     let v = PROTOCOL_VERSION;
     assert!(v.is_compatible_with(v));
     for other in [
-        ProtocolVersion::new(0, 6, 0),
         ProtocolVersion::new(0, 7, 0),
-        ProtocolVersion::new(0, 8, 1),
-        ProtocolVersion::new(0, 9, 0),
-        ProtocolVersion::new(1, 8, 0),
+        ProtocolVersion::new(0, 8, 0),
+        ProtocolVersion::new(0, 9, 1),
+        ProtocolVersion::new(0, 10, 0),
+        ProtocolVersion::new(1, 9, 0),
     ] {
         assert!(!v.is_compatible_with(other), "{other}");
     }

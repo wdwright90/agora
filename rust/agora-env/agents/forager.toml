@@ -1,4 +1,5 @@
-# A simplified forager: an agent with only a metabolism, so it has energy and can starve.
+# A simplified forager: an agent with a metabolism, so it has energy and can starve, and a
+# diet of berries.
 #
 # Each table is one capability, and an agent has only the capabilities its file lists. The
 # supported capabilities and their fields are listed in SPEC-008's capability reference
@@ -10,3 +11,7 @@
 decay = 0.005
 # Energy lost per unit of effort its actions spend. A move spends 0.005 per cell.
 rate = 1.0
+
+[diet]
+# A diet file in the diets directory, shared by every agent that names it.
+id = "berries"

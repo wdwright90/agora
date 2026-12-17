@@ -10,7 +10,7 @@ packages: [agora-viewer]
 
 ## Purpose and scope
 
-This spec defines the observable behavior of the [viewer](../cdd.md): startup, commands, drawing, motion, controls, and the panel. Server behavior belongs to [SPEC-003](../../server/specs/sessions-and-runs.md), messages to [SPEC-002](../../../contracts/client-protocol.md), and the client library to [SPEC-004](../../client/specs/client-library.md).
+This spec defines the observable behavior of the [viewer](../cdd.md): startup, commands, drawing, motion, controls, and the panel. Server behavior belongs to [SPEC-003](../../server/specs/sessions-and-runs.md), messages to [SPEC-002](../../../contracts/client-protocol.md), and the client library to [SPEC-004](../../client/specs/client-library.md). Views carry items, such as food, but the viewer does not draw them yet (AGORA-005 chunk 8).
 
 ## Terminology and preconditions
 

@@ -1,10 +1,11 @@
-//! A validated environment: its kinds and layout (SPEC-007).
+//! A validated environment: its kinds, layout, and optional ecology (SPEC-007).
 
 use std::sync::Arc;
 
 use thiserror::Error;
 
 use crate::builtin;
+use crate::ecology::{Ecology, EcologyError};
 use crate::kinds::{KindId, KindRegistry, Look};
 use crate::layout::Layout;
 
@@ -21,8 +22,8 @@ pub enum EnvironmentError {
     AgentKindNotCreature(KindId),
 }
 
-/// Everything a run is built from: every kind in the run and the terrain layout. Construction
-/// checks that they agree, so a simulation can trust them.
+/// Everything a run is built from: every kind in the run, the terrain layout, and optionally an
+/// ecology. Construction checks that they agree, so a simulation can trust them.
 ///
 /// Every agent gets the [built-in agent kind](builtin::agent_kind), so the registry must
 /// declare it as a creature.
@@ -30,6 +31,7 @@ pub enum EnvironmentError {
 pub struct Environment {
     kinds: Arc<KindRegistry>,
     layout: Arc<Layout>,
+    ecology: Option<Arc<Ecology>>,
 }
 
 impl Environment {
@@ -54,7 +56,18 @@ impl Environment {
             Some(Look::Creature(_)) => {}
             Some(_) => return Err(EnvironmentError::AgentKindNotCreature(agent_kind)),
         }
-        Ok(Self { kinds, layout })
+        Ok(Self {
+            kinds,
+            layout,
+            ecology: None,
+        })
+    }
+
+    /// The environment with `ecology`, checked against its kinds ([`Ecology::check`]).
+    pub fn with_ecology(mut self, ecology: Arc<Ecology>) -> Result<Self, EcologyError> {
+        ecology.check(&self.kinds)?;
+        self.ecology = Some(ecology);
+        Ok(self)
     }
 
     pub fn kinds(&self) -> &Arc<KindRegistry> {
@@ -63,5 +76,10 @@ impl Environment {
 
     pub fn layout(&self) -> &Layout {
         &self.layout
+    }
+
+    /// The environment's ecology, if it has one. Without one, the environment has no items.
+    pub fn ecology(&self) -> Option<&Ecology> {
+        self.ecology.as_deref()
     }
 }

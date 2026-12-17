@@ -655,6 +655,7 @@ async fn r12_watching_returns_the_current_view() {
                 x: 0,
                 y: 9
             }],
+            items: vec![],
         }
     );
 }
@@ -730,6 +731,28 @@ async fn r12_viewers_receive_a_view_after_each_change() {
             y: 4
         }]
     );
+}
+
+#[tokio::test]
+async fn r12_views_carry_the_items_and_show_food_eaten() {
+    let address = start_default_server().await;
+    let (mut client, _) = Client::with_new_run_from(address, common::forage()).await;
+
+    let view = client.watch().await;
+    assert_eq!(view.items.len(), 12);
+    let berry = view.items[0].clone();
+    assert_eq!(berry.kind.as_str(), "berry");
+    // A forager spawned on a berry eats it in the first step, and the maintain rule replaces
+    // it elsewhere.
+    let forager = expect_spawned(client.spawn(cell(berry.x, berry.y)).await);
+    assert_eq!(client.view_update().await.items, view.items);
+    client.start().await;
+    client.view_update().await;
+    client.submit(state(0), vec![stay(forager)]).await;
+    let view = client.view_update().await;
+    assert_eq!(view.state_id, state(1));
+    assert_eq!(view.items.len(), 12);
+    assert!(!view.items.contains(&berry), "{:?}", view.items);
 }
 
 #[tokio::test]
