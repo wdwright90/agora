@@ -12,7 +12,7 @@ packages: [agora-protocol, agora-server, agora-client, agora-viewer]
 
 This contract is the canonical definition of the messages exchanged between the Agora server and its clients: the Rust client, the viewer, and later the Python client. It implements the SADD's [communication](../architecture/sadd.md#simulation-step-coordination), [error-response](../architecture/sadd.md#error-responses), and [run lifecycle](../architecture/sadd.md#run-lifecycle) rules.
 
-The contract grows feature by feature. Protocol version 0.8.0 currently covers:
+The contract grows feature by feature. Protocol version 0.9.0 currently covers:
 
 - message framing
 - the version handshake
@@ -21,11 +21,11 @@ The contract grows feature by feature. Protocol version 0.8.0 currently covers:
 - run setup: create, join, spawn, and Start
 - action submission and agent observations, including energy
 - agents removed by the simulation
-- watching a run's view, with the run's kinds and terrain
+- watching a run's view, with its agents and items, and the run's kinds and terrain
 - pacing controls
 - leaving and closing runs
 
-Session recovery and credentials are not yet defined. They are added as the features that use them are built. Version 0.2.0 added submission and observations, 0.3.0 added watching, 0.4.0 added pacing, 0.5.0 added leaving and closing runs, 0.6.0 added kinds to `watching` and to agents in views, 0.7.0 added terrain to `watching` and the `cell_blocked` error, and 0.8.0 added the agent definition to `spawn`, energy to observations, and the `agent_removed` push.
+Session recovery and credentials are not yet defined. They are added as the features that use them are built. Version 0.2.0 added submission and observations, 0.3.0 added watching, 0.4.0 added pacing, 0.5.0 added leaving and closing runs, 0.6.0 added kinds to `watching` and to agents in views, 0.7.0 added terrain to `watching` and the `cell_blocked` error, 0.8.0 added the agent definition to `spawn`, energy to observations, and the `agent_removed` push, and 0.9.0 added items to views.
 
 ## Terminology and preconditions
 
@@ -64,7 +64,7 @@ Session recovery and credentials are not yet defined. They are added as the feat
   - Backward-compatible additions increase the minor version.
   - Clarifications and fixes that don't change messages increase the patch version.
 
-  The current version is **0.7.0**. Protocol versions are independent of capability versions.
+  The current version is **0.9.0**. Protocol versions are independent of capability versions.
 - **SPEC-002-R06:** *(MVP.)* The server accepts only a client version exactly equal to its own. Semver-based backward compatibility is intended from 1.0.0 onward: the same major version, with the server's minor version at least the client's. Defining that rule will require a change to this spec.
 
 ### Requests and sessions
@@ -115,9 +115,10 @@ Session recovery and credentials are not yet defined. They are added as the feat
 
 - **SPEC-002-R12:** `watch {request_id}` makes the session a viewer until its connection closes. There is no request to stop watching. The response is `watching {request_id, view, pacing, kinds, terrain}`, where `view` and `pacing` ([R13](#pacing)) are the run's current state, `kinds` is the run's kind registry, and `terrain` is the run's terrain when the response is sent. Watching again returns the current state and changes nothing else. Afterwards the server pushes `view_update {view}` when the view changes, after the response to any request that caused the change. A viewer may skip intermediate views, so each view is complete.
 
-  A view is `{state_id, phase, width, height, agents}`:
+  A view is `{state_id, phase, width, height, agents, items}`:
   - `phase` is `setup` or `started`, and `width` and `height` are the grid size in cells.
   - `agents` lists every agent in the run as `{agent_id, kind, x, y}`, in ascending ID order, using the coordinates in R08. `kind` names an entry in `kinds`.
+  - `items` lists every item in the run, such as food, as `{kind, x, y}`, in row-major cell order from the south-west corner, using the same coordinates. `kind` names an entry in `kinds`. A cell holds at most one item. A view without `items` is malformed; a run without items sends an empty list.
 
   Views are separate from agent observations and are not limited to the session's own agents.
 
@@ -216,7 +217,7 @@ Rust tests are named by requirement ID. Message types are tested in `rust/agora-
 | R07 | Only `hello` lacks a request ID | `r07_*` |
 | R09 | Known codes map to their wire names, including the `agent_limit.` prefix, and unknown codes are preserved | `r09_*` |
 | R10 | An accepted entry has no `error` field | `r10_*` |
-| R12 | View, kind, and terrain fixtures round-trip; negative coordinates, a missing phase, a missing or empty agent kind, `watching` without kinds or terrain, invalid kinds (unknown category, class, or shape, hue or size outside 0 to 1, a missing flag or appearance, an empty ID), and invalid terrain (wrong length, a negative or out-of-range index, an index that is not terrain) are rejected; the terrain fixtures fail the terrain check; hue and size accept 0 and 1 | `valid/`, `invalid/server/view_*`, `invalid/server/kind_*`, `invalid/server/watching_*`, `r12_*` |
+| R12 | View, kind, and terrain fixtures round-trip, including views with items; negative coordinates, a missing phase, a missing or empty agent kind, missing items, a missing or empty item kind, a negative item coordinate, `watching` without kinds or terrain, invalid kinds (unknown category, class, or shape, hue or size outside 0 to 1, a missing flag or appearance, an empty ID), and invalid terrain (wrong length, a negative or out-of-range index, an index that is not terrain) are rejected; the terrain fixtures fail the terrain check; hue and size accept 0 and 1 | `valid/`, `invalid/server/view_*`, `invalid/server/kind_*`, `invalid/server/watching_*`, `r12_*` |
 | R11 | Observation fixtures round-trip with and without energy; energy accepts 0 and 1, an absent sense is left out, and energy outside 0 to 1 or not a number is rejected | `valid/server/observations.json`, `invalid/server/observations_energy_*`, `r11_*` |
 | R16 | The `agent_removed` fixture round-trips; a missing reason and agent ID 0 are rejected; an unknown reason is read as a generic removal, and the push has no request ID | `valid/server/agent_removed.json`, `invalid/server/agent_removed_*`, `r16_*` |
 | R14, R15 | Leave and close fixtures round-trip; `run_closed` without a reason is rejected; an unknown reason is read as a generic closure | `valid/`, `invalid/server/run_closed_missing_reason.json`, `r15_*` |
@@ -230,7 +231,7 @@ Rust tests are named by requirement ID. Message types are tested in `rust/agora-
 | R10 (server) | Entry results are in order with their codes and details; submitting before Start or for another state is rejected, and a rejected submission leaves the slot open | server `r10_*` |
 | R11 (server) | `started` precedes the state-0 observations; the step-completing `submitted` precedes the state-1 observations; observations carry each agent's energy after its effort and decay | server `r11_*` |
 | R16 (server) | A starving agent's `agent_removed` follows the step-completing `submitted` and precedes the observations, which leave it out | server `r16_*` |
-| R12 (server) | `watching` carries the current view, the built-in kinds, and each catalog entry's terrain; a viewer receives a view after a spawn, Start, and a step, with the moved position and the agent's kind | server `r12_*` |
+| R12 (server) | `watching` carries the current view, the built-in kinds, and each catalog entry's terrain; a viewer receives a view after a spawn, Start, and a step, with the moved position and the agent's kind; the forage entry's views carry its berries, and a berry the forager eats is replaced elsewhere | server `r12_*` |
 | R13 (server) | `watching` carries the default pacing state; each pacing request gets its response and the changes are pushed; each error code is returned | server `r13_*` |
 | R14 (server) | `left` ends the session, later requests and a retried leave return `no_session`, and the connection can join again; a non-creator's close returns `not_creator`, and the creator's returns `closed` and ends its session | server `r14_*` |
 | R15 (server) | Other sessions receive `run_closed` with the reason, lose their session, and can create a new run | server `r15_*` |

@@ -182,6 +182,13 @@ pub struct AgentView {
     pub position: GridPos,
 }
 
+/// One item in a viewer state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemView {
+    pub kind: KindId,
+    pub position: GridPos,
+}
+
 /// Complete MVP view of the current world, separate from agent observations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewState {
@@ -190,4 +197,6 @@ pub struct ViewState {
     pub height: u32,
     /// Agents in ascending ID order.
     pub agents: Vec<AgentView>,
+    /// Items in row-major cell order from the south-west corner (`y * width + x`).
+    pub items: Vec<ItemView>,
 }

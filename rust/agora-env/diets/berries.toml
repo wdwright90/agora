@@ -1,0 +1,7 @@
+# Eats berries and nothing else.
+#
+# Each entry maps an item kind to an efficiency: the share of the item's nutrition gained by
+# eating it. A kind left out is inedible. SPEC-008
+# (docs/components/simulation/specs/agent-definitions.md) describes the format.
+
+berry = 1.0

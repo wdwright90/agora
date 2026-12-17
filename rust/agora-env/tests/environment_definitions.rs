@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use agora_env::{
-    DefinitionError, Environment, EnvironmentError, Kind, KindId, KindRegistry, Layout,
-    LayoutError, Look, builtin, bundled,
+    DefinitionError, Ecology, EcologyError, Environment, EnvironmentError, ItemProperties, Kind,
+    KindId, KindRegistry, Layout, LayoutError, Look, builtin, bundled,
 };
 
 fn id(id: &str) -> KindId {
@@ -47,8 +47,24 @@ fn layouts() -> BTreeMap<String, Arc<Layout>> {
     BTreeMap::from([("floor".to_owned(), floor())])
 }
 
+/// Berries with nutrition 0.25, twelve kept on the map.
+fn berries() -> Ecology {
+    Ecology {
+        items: BTreeMap::from([(id(builtin::BERRY), ItemProperties { nutrition: 0.25 })]),
+        maintain: BTreeMap::from([(id(builtin::BERRY), 12)]),
+    }
+}
+
+fn ecologies() -> BTreeMap<String, Arc<Ecology>> {
+    BTreeMap::from([("berries".to_owned(), Arc::new(berries()))])
+}
+
 fn load_environment(source: &str) -> Result<Environment, DefinitionError> {
-    Environment::from_toml(source, kinds(), &layouts())
+    Environment::from_toml(source, kinds(), &layouts(), &ecologies())
+}
+
+fn load_ecology(source: &str) -> Result<Ecology, EcologyError> {
+    Ecology::from_toml(source, &kinds())
 }
 
 #[test]
@@ -229,9 +245,10 @@ fn r05_empty_ragged_and_unknown_maps_are_rejected() {
 fn r06_bundled_files_load_with_the_built_in_kinds() {
     let ids = |files: &[(&'static str, &str)]| files.iter().map(|(id, _)| *id).collect::<Vec<_>>();
     assert_eq!(ids(bundled::LAYOUTS), ["empty-grid-10x10", "divided-10x10"]);
+    assert_eq!(ids(bundled::ECOLOGIES), ["scattered-berries"]);
     assert_eq!(
         ids(bundled::ENVIRONMENTS),
-        ["empty-grid-10x10", "divided-10x10"]
+        ["empty-grid-10x10", "divided-10x10", "forage-10x10"]
     );
     let environments = bundled::environments(kinds()).unwrap();
     let loaded: Vec<&str> = environments.iter().map(|(id, _)| *id).collect();
@@ -253,19 +270,26 @@ fn r06_every_file_in_the_bundled_directories_is_bundled() {
     };
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/environments");
     let layouts = format!("{dir}/layouts");
+    let ecologies = format!("{dir}/ecologies");
     assert_eq!(entries(dir, true), named(bundled::ENVIRONMENTS));
     assert_eq!(entries(&layouts, true), named(bundled::LAYOUTS));
-    assert_eq!(entries(dir, false), BTreeSet::from(["layouts".to_owned()]));
+    assert_eq!(entries(&ecologies, true), named(bundled::ECOLOGIES));
+    assert_eq!(
+        entries(dir, false),
+        BTreeSet::from(["ecologies".to_owned(), "layouts".to_owned()])
+    );
     assert!(entries(&layouts, false).is_empty());
+    assert!(entries(&ecologies, false).is_empty());
 }
 
 #[test]
 fn r06_bundled_environments_use_their_layouts() {
     let environments = bundled::environments(kinds()).unwrap();
-    let layout = |entry: &str| {
+    let environment = |entry: &str| {
         let (_, environment) = environments.iter().find(|(id, _)| *id == entry).unwrap();
-        environment.layout().clone()
+        environment.clone()
     };
+    let layout = |entry: &str| environment(entry).layout().clone();
     let wall = id(builtin::WALL);
 
     assert_eq!(
@@ -284,6 +308,14 @@ fn r06_bundled_environments_use_their_layouts() {
         .map(|y| (5, y))
         .collect();
     assert_eq!(walls, expected);
+
+    assert_eq!(
+        layout("forage-10x10"),
+        Layout::filled(10, 10, id(builtin::FLOOR)).unwrap()
+    );
+    assert_eq!(environment("empty-grid-10x10").ecology(), None);
+    assert_eq!(environment("divided-10x10").ecology(), None);
+    assert_eq!(environment("forage-10x10").ecology(), Some(&berries()));
 }
 
 #[test]
@@ -331,7 +363,8 @@ fn r07_invalid_toml_and_wrong_fields_are_rejected() {
         "",
         "layout = 3\n",
         "layout = \"floor\"\nagent_kind = \"agent\"\n",
-        "layout = \"floor\"\necology = \"berries\"\n",
+        "layout = \"floor\"\necology = 3\n",
+        "ecology = \"berries\"\n",
     ] {
         assert!(
             matches!(load_environment(source), Err(DefinitionError::Toml(_))),
@@ -345,7 +378,134 @@ fn r07_the_loaded_environment_is_checked() {
     let berries = Arc::new(Layout::filled(2, 2, id(builtin::BERRY)).unwrap());
     let layouts = BTreeMap::from([("berries".to_owned(), berries)]);
     assert!(matches!(
-        Environment::from_toml("layout = \"berries\"\n", kinds(), &layouts),
+        Environment::from_toml("layout = \"berries\"\n", kinds(), &layouts, &ecologies()),
         Err(DefinitionError::Environment(EnvironmentError::NotTerrain(k))) if k == id(builtin::BERRY)
     ));
+}
+
+#[test]
+fn r07_an_environment_file_names_its_optional_ecology() {
+    let env = load_environment("layout = \"floor\"\necology = \"berries\"\n").unwrap();
+    assert_eq!(env.ecology(), Some(&berries()));
+    assert_eq!(
+        load_environment("layout = \"floor\"\n").unwrap().ecology(),
+        None
+    );
+    for missing in ["grass", ""] {
+        let source = format!("layout = \"floor\"\necology = \"{missing}\"\n");
+        assert!(
+            matches!(
+                load_environment(&source),
+                Err(DefinitionError::UnknownEcology(e)) if e == missing
+            ),
+            "{missing:?}"
+        );
+    }
+}
+
+#[test]
+fn r02_an_ecology_is_checked_against_the_environment_kinds() {
+    let environment = Environment::new(kinds(), floor()).unwrap();
+    let with = environment
+        .clone()
+        .with_ecology(Arc::new(berries()))
+        .unwrap();
+    assert_eq!(with.ecology(), Some(&berries()));
+    let mut floor_items = Ecology::default();
+    floor_items
+        .items
+        .insert(id(builtin::FLOOR), ItemProperties { nutrition: 1.0 });
+    assert!(matches!(
+        environment.with_ecology(Arc::new(floor_items)),
+        Err(EcologyError::NotItem(k)) if k == id(builtin::FLOOR)
+    ));
+}
+
+#[test]
+fn r08_an_ecology_file_sets_item_properties_and_the_maintain_rule() {
+    let source = "[items.berry]\nnutrition = 0.25\n\n[maintain]\nberry = 12\n";
+    assert_eq!(load_ecology(source).unwrap(), berries());
+    // Both tables are optional, and integers are numbers.
+    assert_eq!(load_ecology("").unwrap(), Ecology::default());
+    let unkept = load_ecology("[items.berry]\nnutrition = 1\n").unwrap();
+    assert_eq!(unkept.items[&id(builtin::BERRY)].nutrition, 1.0);
+    assert!(unkept.maintain.is_empty());
+    let none_kept = load_ecology("[items.berry]\nnutrition = 0\n[maintain]\nberry = 0\n").unwrap();
+    assert_eq!(none_kept.maintain[&id(builtin::BERRY)], 0);
+}
+
+#[test]
+fn r08_ecology_kinds_and_values_are_checked() {
+    assert!(matches!(
+        load_ecology("[items.stone]\nnutrition = 1.0\n"),
+        Err(EcologyError::UnknownKind(k)) if k.as_str() == "stone"
+    ));
+    for kind in [builtin::FLOOR, builtin::AGENT] {
+        assert!(
+            matches!(
+                load_ecology(&format!("[items.{kind}]\nnutrition = 1.0\n")),
+                Err(EcologyError::NotItem(k)) if k.as_str() == kind
+            ),
+            "{kind}"
+        );
+    }
+    assert!(matches!(
+        load_ecology("[items.\"\"]\nnutrition = 1.0\n"),
+        Err(EcologyError::EmptyKindId(_))
+    ));
+    for value in ["-0.5", "nan", "inf"] {
+        assert!(
+            matches!(
+                load_ecology(&format!("[items.berry]\nnutrition = {value}\n")),
+                Err(EcologyError::NutritionOutOfRange { kind, .. }) if kind == id(builtin::BERRY)
+            ),
+            "{value}"
+        );
+    }
+    assert!(matches!(
+        load_ecology("[maintain]\nberry = 12\n"),
+        Err(EcologyError::MaintainWithoutItem(k)) if k == id(builtin::BERRY)
+    ));
+}
+
+#[test]
+fn r08_invalid_toml_and_wrong_fields_are_rejected() {
+    for source in [
+        "not toml at all [",
+        "[items.berry]\n",
+        "[items.berry]\nnutrition = \"lots\"\n",
+        "[items.berry]\nnutrition = 1.0\ncolor = \"red\"\n",
+        "[items.berry]\nnutrition = 1.0\n[maintain]\nberry = -1\n",
+        "[items.berry]\nnutrition = 1.0\n[maintain]\nberry = 1.5\n",
+        "[items.berry]\nnutrition = 1.0\n[maintain]\nberry = 4294967296\n",
+        "[respawn]\nberry = 1\n",
+    ] {
+        assert!(
+            matches!(load_ecology(source), Err(EcologyError::Toml(_))),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn r06_a_bundled_ecology_failure_names_the_file() {
+    // Without the berry kind, the layouts load but the ecology fails.
+    let without_berry: Vec<_> = builtin::registry()
+        .iter()
+        .filter(|kind| kind.id != id(builtin::BERRY))
+        .cloned()
+        .collect();
+    let error =
+        bundled::environments(Arc::new(KindRegistry::new(without_berry).unwrap())).unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            bundled::BundledError::Ecology {
+                id: "scattered-berries",
+                ..
+            }
+        ),
+        "{error}"
+    );
+    assert!(error.to_string().contains("scattered-berries"), "{error}");
 }

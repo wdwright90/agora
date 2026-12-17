@@ -364,6 +364,8 @@ pub struct View {
     pub height: u32,
     /// Every agent, in ascending ID order.
     pub agents: Vec<AgentView>,
+    /// Every item, in row-major cell order from the south-west corner.
+    pub items: Vec<ItemView>,
 }
 
 /// One agent's kind and position in a view. `(0, 0)` is the south-west corner.
@@ -371,6 +373,15 @@ pub struct View {
 pub struct AgentView {
     pub agent_id: AgentId,
     /// The agent's kind, declared in the `kinds` sent with `watching`.
+    pub kind: KindId,
+    pub x: u32,
+    pub y: u32,
+}
+
+/// One item's kind and position in a view. `(0, 0)` is the south-west corner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemView {
+    /// The item's kind, declared in the `kinds` sent with `watching`.
     pub kind: KindId,
     pub x: u32,
     pub y: u32,

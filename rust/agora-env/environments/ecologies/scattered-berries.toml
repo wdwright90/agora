@@ -1,0 +1,13 @@
+# Berries scattered over the map, replaced as they are eaten.
+#
+# `items` sets the properties of each item kind this ecology uses, and `maintain` keeps a
+# number of each on the map: they are placed when the run is created, and each step tops them
+# up at random free cells. SPEC-007 (docs/components/simulation/specs/environment-definitions.md)
+# describes the format. The numbers are placeholders, to be tuned for training.
+
+[items.berry]
+# Energy a berry gives, before the eater's diet efficiency. Energy is capped at 1.
+nutrition = 0.25
+
+[maintain]
+berry = 12

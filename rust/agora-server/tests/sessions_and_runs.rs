@@ -53,6 +53,23 @@ async fn r01_the_divided_entry_has_a_wall_with_a_gap() {
 }
 
 #[tokio::test]
+async fn r01_the_forage_entry_keeps_twelve_berries_on_an_open_grid() {
+    let address = start_default_server().await;
+    let (mut client, _) = Client::with_new_run_from(address, common::forage()).await;
+
+    let view = client.watch().await;
+    assert_eq!((view.width, view.height), (10, 10));
+    assert_eq!(view.items.len(), 12);
+    let cells: HashSet<(u32, u32)> = view.items.iter().map(|item| (item.x, item.y)).collect();
+    assert_eq!(cells.len(), 12);
+    assert!(view.items.iter().all(|item| item.kind.as_str() == "berry"));
+    for placement in [cell(0, 0), cell(9, 9)] {
+        let reply = client.spawn(placement).await;
+        assert!(matches!(reply, ServerMessage::Spawned { .. }), "{reply:?}");
+    }
+}
+
+#[tokio::test]
 async fn r02_run_and_session_ids_are_unique() {
     let address = start_default_server().await;
     let mut runs = HashSet::new();

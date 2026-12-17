@@ -1,0 +1,4 @@
+# An open 10 x 10 floor with berries to forage.
+
+layout = "empty-grid-10x10"
+ecology = "scattered-berries"

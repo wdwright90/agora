@@ -149,7 +149,19 @@ Agreed with the maintainer on 2026-10-12, while scoping 4.3:
 - **Energy is in the observation now**, as `energy` at full precision, for agents with a metabolism (protocol 0.8.0).
 - **Placeholder numbers:** decay 0.005 per step, move effort 0.005 per cell, rate 1, starting energy 1. A forager starves after about 200 idle steps or about 100 moving. The maintainer wants help tuning them if they get in the way of training.
 - **Push ordering:** `submitted`, then `agent_removed` for each removed agent, then the step's `observations`.
-- **Choices made in implementation:** the client library's observation stream became an agent event stream carrying observations and removals in server order (`AgentEvents`, `AgentEvent`), because a session whose last agent starves receives no further observations to attach a removal to. The demo leaves once all its agents are removed. Effort is recorded only for agents with a metabolism, since nothing reads it otherwise yet.
+- **Choices made in implementation:** the client library's observation stream became an agent event stream carrying observations and removals in server order (`AgentEvents`, `AgentEvent`), because a session whose last agent starves receives no further observations to attach a removal to. The demo leaves once all its agents are removed. Effort was first recorded only for agents with a metabolism; on review (2026-10-15) the maintainer chose to have every agent record it, with only agents with a metabolism spending it as energy.
+
+### Chunk 4.4 details
+
+Agreed with the maintainer on 2026-10-15, while scoping 4.4:
+
+- **Ecology files** in `agora-env/environments/ecologies/`, with an `items` table of item properties (`nutrition` for now) and a `maintain` table of counts. An environment file names one with an optional `ecology` field. Loading order is kinds, layouts, ecologies, then environments.
+- **Diets are a separate capability**, `[diet] id = "<diet>"`, naming a diet file in `agora-env/diets/`, because a few simple diets will likely be shared by many kinds of agent. A diet file maps item kinds to efficiencies. A diet needs a metabolism. The forager's diet is `berries`.
+- **Viewers get items on the wire now**: `items` in views, protocol 0.9.0. The viewer draws them in chunk 8.
+- **An agent eats the food in its cell whether it moved there or stayed.**
+- **Eaten food is replaced in the same step**, with no respawn delay for now. The maintain rule also places the items when the run is created, so they are present during setup, and it draws from its own random stream so food placement does not change spawn or shuffle draws.
+- **Bundled:** a `forage-10x10` environment (the empty layout with the `scattered-berries` ecology: 12 berries of nutrition 0.25). Existing environments keep no food. Numbers are placeholders for chunk 11.
+- Agents do not see food until sight (chunk 5); they notice it only through their energy rising.
 
 **Direction, not yet designed:**
 

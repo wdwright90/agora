@@ -66,6 +66,7 @@ mod tests {
                     y: n as u32,
                 })
                 .collect(),
+            items: vec![],
         }
     }
 
